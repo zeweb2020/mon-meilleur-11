@@ -161,8 +161,6 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <option value="">Aucune précision</option><option>Je peux prendre 1 joueur</option><option>Je peux prendre 2 joueurs</option>
 <option>Je peux prendre 3 joueurs ou plus</option><option>Je peux prendre des copains selon les places</option><option>Je ne peux pas prendre de joueur</option>
 </select>
-<button id="submit">Envoyer ma proposition</button>
-<div id="msg" class="ok hidden"></div>
 </div>
 
 <div class="card">
@@ -181,6 +179,15 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 </select>
 <label>Explications, détails ou justifications</label>
 <textarea id="commentaire" placeholder="Champ libre : explique pourquoi tu as choisi cette équipe."></textarea>
+<label>Mot spécial / info perso pour le coach <span style="color:#888;font-weight:400">(reste privé)</span></label>
+<textarea id="motSecret" placeholder="Ce que tu veux dire au coach et à personne d'autre : une gêne, une contrainte, une info perso…"></textarea>
+</div>
+
+<div class="card" id="sendCard">
+<h3>3. Envoi</h3>
+<div class="help">Relis ta compo, puis valide. Tu peux revenir modifier tant que le match n'est pas joué.</div>
+<button id="submit">Envoyer ma proposition</button>
+<div id="msg" class="ok hidden"></div>
 </div>
 
 <div class="card hidden" id="coachCard">
@@ -190,6 +197,7 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <button class="secondary" id="coachLogin">Accéder au back-office</button>
 </div>
 <div id="coachPanel" class="hidden">
+<button class="mini secondary" id="coachClose" style="margin:0 0 14px">✕ Fermer l’espace entraîneur</button>
 <h3 style="margin-top:6px">Statut du cloud</h3>
 <div id="cloudStatus" class="stat"></div>
 <div id="setupHelp" class="bo hidden">
@@ -238,6 +246,17 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <label>7. Objectif recherché et consignes du coach</label><textarea id="matchObjectif" placeholder="Objectif, consignes, tenue, état d’esprit…"></textarea>
 <label>Lien convocation Sporteasy (optionnel)</label><input id="matchSporteasy" type="url" placeholder="https://…">
 <label>Ton numéro WhatsApp (secours : les joueurs peuvent t’envoyer leur compo)</label><input id="matchCoachPhone" type="tel" placeholder="06 12 34 56 78">
+<div class="bo" style="margin-top:14px"><h5>🔗 Liens à partager (facultatif, 4 max)</h5>
+<div class="help">Chaque lien apparaît sur la fiche du joueur avec le titre que tu lui donnes.</div>
+<label>Titre du lien 1</label><input id="linkT1" placeholder="Ex : Convocation Sporteasy">
+<label>Adresse du lien 1</label><input id="linkU1" type="url" placeholder="https://…">
+<label>Titre du lien 2</label><input id="linkT2" placeholder="Ex : Plan du terrain">
+<label>Adresse du lien 2</label><input id="linkU2" type="url" placeholder="https://…">
+<label>Titre du lien 3</label><input id="linkT3" placeholder="Ex : Vidéo de l’adversaire">
+<label>Adresse du lien 3</label><input id="linkU3" type="url" placeholder="https://…">
+<label>Titre du lien 4</label><input id="linkT4" placeholder="Ex : Groupe WhatsApp de l’équipe">
+<label>Adresse du lien 4</label><input id="linkU4" type="url" placeholder="https://…">
+</div>
 </div>
 <button class="secondary" id="saveMatch">Enregistrer et publier le match</button>
 
@@ -487,6 +506,11 @@ function showMatch(){
   h+='</div>';
   if(m.photoClassement) h+='<img class="mImg" src="'+m.photoClassement+'" alt="Classement">';
   if(m.sporteasy) h+='<a class="mBtn" href="'+esc(m.sporteasy)+'" target="_blank" rel="noopener">📲 Ouvrir la convocation Sporteasy</a>';
+  (m.links||[]).forEach(function(l){
+    if(!l||!l.u) return;
+    var safe=/^https?:\/\//i.test(l.u)?l.u:'https://'+l.u;
+    h+='<a class="mBtn" href="'+esc(safe)+'" target="_blank" rel="noopener">🔗 '+esc(l.t||'Ouvrir le lien')+'</a>';
+  });
   box.innerHTML=h;
 }
 
@@ -496,6 +520,10 @@ function fillCoachForm(m){
   $('matchDate').value=m.date||''; $('matchAdresse').value=m.adresse||'';
   $('matchRdv').value=m.rdv||''; $('matchObjectif').value=m.objectif||'';
   $('matchSporteasy').value=m.sporteasy||''; $('matchCoachPhone').value=m.coachPhone||'';
+  for(var li=1;li<=4;li++){
+    var lk=(m.links&&m.links[li-1])||{};
+    $('linkT'+li).value=lk.t||''; $('linkU'+li).value=lk.u||'';
+  }
   if(m.photoClassement){$('classementPreview').src=m.photoClassement;$('classementPreview').style.display='block'}
 }
 
@@ -616,17 +644,25 @@ function submitAnswer(){
   var prenom=$('prenom').value.trim(), nom=$('nom').value.trim(), wa=$('whatsapp').value.trim();
 
   if(!prenom||!nom||!wa){ alert('Prénom, nom et WhatsApp sont obligatoires.'); return }
-  if(!$('photo').files[0] && !$('photoPreview').src){ alert('Ta photo est obligatoire.'); return }
   if(inputs.some(function(i){return !i.value.trim()})){ alert('Remplis tous les postes du terrain (11 joueurs).'); return }
 
   var btn=$('submit'); btn.disabled=true; btn.textContent='Envoi en cours…';
-  $('msg').className='ok hidden';
+  $('msg').className='ok hidden'; $('msg').classList.add('hidden');
+  var finished=false;
+  var guard=setTimeout(function(){
+    if(finished) return;
+    finished=true;
+    btn.disabled=false; btn.textContent='Envoyer ma proposition';
+    var m=$('msg'); m.classList.remove('hidden'); m.className='err';
+    m.innerHTML='<b>Le réseau n’a pas répondu à temps.</b><br>Ta compo est gardée sur cet appareil. Réessaie dans un instant, ou envoie-la au coach par WhatsApp.';
+  },18000);
 
   var subs=[1,2,3].map(function(i){return [$('subPos'+i).value,$('subName'+i).value.trim()]}).filter(function(s){return s[1]});
   var photoInput=$('photo').files[0];
   var existingPhoto=$('photoPreview').src||'';
 
-  compressImage(photoInput,520,0.72).then(function(ph){
+  var photoTimeout=new Promise(function(res){ setTimeout(function(){res('')},9000) });
+  Promise.race([compressImage(photoInput,480,0.62),photoTimeout]).then(function(ph){
     if(!ph) ph=existingPhoto;
     var data={
       prenom:prenom, nom:nom, whatsmapp:undefined, whatsapp:wa, photo:ph,
@@ -634,7 +670,7 @@ function submitAnswer(){
       players:inputs.map(function(i){return {pos:i.dataset.pos,name:i.value.trim()}}),
       subs:subs, dispo:$('dispo').value, transport:$('transport').value,
       transportDetails:$('transportDetails').value, postePrefere:$('postePrefere').value,
-      objectifPerso:$('objectifPerso').value, commentaire:$('commentaire').value.trim(),
+      objectifPerso:$('objectifPerso').value, commentaire:$('commentaire').value.trim(), motSecret:$('motSecret').value.trim(),
       match:MATCH||null, matchDate:(MATCH&&MATCH.date)||'', matchNom:(MATCH&&MATCH.nom)||'',
       createdAt:new Date().toISOString()
     };
@@ -647,6 +683,8 @@ function submitAnswer(){
     DIRECTORY[key]=dirEntry;
 
     var done=function(ok,err){
+      if(finished) return;
+      finished=true; clearTimeout(guard);
       btn.disabled=false; btn.textContent='Envoyer ma proposition';
       var m=$('msg'); m.classList.remove('hidden');
       var waHref='https://wa.me/'+coachWa()+'?text='+encodeURIComponent(answerSummary(data));
@@ -660,7 +698,7 @@ function submitAnswer(){
       }
       inputs.forEach(function(i){i.value='';refreshAvatar(i)});
       [1,2,3].forEach(function(i){$('subName'+i).value='';$('subPos'+i).value='';refreshSubAvatar(i)});
-      $('commentaire').value='';
+      $('commentaire').value=''; $('motSecret').value='';
       $('photo').value=''; $('photoPreview').removeAttribute('src'); $('photoPreview').style.display='none';
       window.scrollTo({top:0,behavior:'smooth'});
     };
@@ -678,11 +716,15 @@ function submitAnswer(){
 
     if(cloud&&db){
       var id=norm(prenom+' '+nom).replace(/[^a-z0-9]+/g,'-')+'_'+b64enc(computeMatchId(MATCH)).slice(0,14);
-      db.collection('answers').doc(id).set(data)
+      var write=db.collection('answers').doc(id).set(data)
         .then(function(){
           return db.collection('players').doc(norm(prenom+' '+nom).replace(/[^a-z0-9]+/g,'-')).set(dirEntry);
+        });
+      Promise.race([write.then(function(){return 'ok'}), new Promise(function(res){ setTimeout(function(){res('slow')},14000) })])
+        .then(function(res){
+          saveLocal();
+          if(res==='ok'){ done(true) } else { done(false,'Délai dépassé') }
         })
-        .then(function(){ saveLocal(); done(true) })
         .catch(function(e){ console.error(e); saveLocal(); done(false,e&&e.code?e.code:'') });
     }else{
       saveLocal(); done(true);
@@ -784,6 +826,7 @@ function renderCoach(){
       '<br><b>Poste préféré :</b> '+esc(s.postePrefere||'—')+
       '<br><b>Objectif :</b> '+esc(s.objectifPerso||'—')+
       '<br><b>Explications :</b> '+esc(s.commentaire||'—')+
+      '<br><b>Mot spécial :</b> '+esc(s.motSecret||'—')+
       (dt?'<br><small style="color:#777">Reçu le '+esc(dt)+'</small>':'')+
       ' <button class="mini secondary" data-del="'+esc(s._id||'')+'">Supprimer</button>'+
       '</div>';
@@ -794,13 +837,13 @@ function renderCoach(){
 function exportCsv(){
   var list=ANSWERS.slice();
   if(!list.length){ alert('Aucune donnée à exporter.'); return }
-  var rows=[['Prénom','Nom','WhatsApp','Pied fort','Formation','Défense','Attaque','Onze','Banc','Disponibilité','Transport','Précisions transport','Poste préféré','Objectif perso','Explications','Match','Date envoi']];
+  var rows=[['Prénom','Nom','WhatsApp','Pied fort','Formation','Défense','Attaque','Onze','Banc','Disponibilité','Transport','Précisions transport','Poste préféré','Objectif perso','Explications','Mot spécial','Match','Date envoi']];
   list.forEach(function(s){
     rows.push([s.prenom,s.nom,s.whatsapp,s.pied,s.formation,optText('#defense',s.defense),optText('#attaque',s.attaque),
       (s.players||[]).map(function(p){return p.pos+':'+p.name}).join(' | '),
       (s.subs||[]).map(function(x){return x[0]+':'+x[1]}).join(' | '),
       s.dispo,transportText[s.transport]||s.transport,s.transportDetails,s.postePrefere,s.objectifPerso,s.commentaire,
-      s.matchNom||'',s.createdAt||'']);
+      s.motSecret||'',s.matchNom||'',s.createdAt||'']);
   });
   var csv='\ufeff'+rows.map(function(r){return r.map(function(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"'}).join(';')}).join('\r\n');
   var blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
@@ -817,7 +860,7 @@ $('formation').addEventListener('change',function(){render(true)});
 $('defense').addEventListener('change',updateStrategy);
 $('attaque').addEventListener('change',updateStrategy);
 $('photo').addEventListener('change',function(){
-  compressImage($('photo').files[0],600,0.75).then(function(v){
+  compressImage($('photo').files[0],520,0.68).then(function(v){
     if(v){$('photoPreview').src=v;$('photoPreview').style.display='block'}
   });
 });
@@ -838,6 +881,16 @@ $('coachLogin').addEventListener('click',function(){
     $('coachPanel').classList.remove('hidden');
     renderCloudStatus(); renderCoach();
   },function(){ btn.disabled=false; alert('Code entraîneur incorrect.') });
+});
+
+$('coachClose').addEventListener('click',function(){
+  $('coachPanel').classList.add('hidden');
+  $('coachCard').classList.add('hidden');
+  $('coachLoginBox').classList.remove('hidden');
+  $('coachCode').value='';
+  $('coachAccess').style.display='none';
+  lsSet('astCoachOk',false);
+  window.scrollTo({top:0,behavior:'smooth'});
 });
 
 $('toggleCfg').addEventListener('click',function(){ $('cfgBox').classList.toggle('hidden') });
@@ -906,6 +959,7 @@ $('saveMatch').addEventListener('click',function(){
       rdv:$('matchRdv').value.trim(), objectif:$('matchObjectif').value.trim(),
       sporteasy:$('matchSporteasy').value.trim(),
       coachPhone:$('matchCoachPhone').value.trim(),
+      links:[1,2,3,4].map(function(i){return {t:$('linkT'+i).value.trim(),u:$('linkU'+i).value.trim()}}).filter(function(l){return l.u}),
       photoClassement:ph||cur.photoClassement||'',
       updatedAt:new Date().toISOString()
     };
