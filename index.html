@@ -948,6 +948,12 @@ document.addEventListener('click',function(e){
 boot();
 render(false);
 loadLocal();
+try{
+  if(new URLSearchParams(location.search).get('coach')){
+    $('coachCard').classList.remove('hidden');
+    setTimeout(function(){ $('coachCard').scrollIntoView({behavior:'smooth'}) },400);
+  }
+}catch(e){}
 if(ls('astCoachOk',false)){ $('coachCard').classList.remove('hidden'); $('coachLoginBox').classList.add('hidden'); $('coachPanel').classList.remove('hidden'); }
 initCloud().then(function(st){
   cloudState=st; cloud=(st==='ok');
