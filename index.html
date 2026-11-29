@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#080808">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23ff7a00'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' font-family='sans-serif' font-weight='900' fill='%23000'%3E11%3C/text%3E%3C/svg%3E">
 <title>AST TARNOS — Mon 11 Idéal</title>
 <style>
 :root{--orange:#ff7a00;--orange2:#ffa733;--card:#141414;--line:#2a2a2a;--text:#f2f2f2;--green:#25d366;--red:#e5484d}
@@ -191,6 +192,14 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <div id="coachPanel" class="hidden">
 <h3 style="margin-top:6px">Statut du cloud</h3>
 <div id="cloudStatus" class="stat"></div>
+<div id="setupHelp" class="bo hidden">
+<h5>⚙️ Mise en route (une seule fois)</h5>
+<div class="help">
+<b>1.</b> Console Firebase → <b>Firestore Database</b> → « Créer une base de données » → mode production → emplacement europe-west → Activer.<br>
+<b>2.</b> Onglet <b>Règles</b> → colle le texte du bouton « Copier les règles » → <b>Publier</b>.<br>
+<b>3.</b> Clique <b>Tester la connexion</b> : si c'est vert, c'est fini.
+</div>
+</div>
 <div class="btnRow">
 <button class="mini secondary" id="toggleCfg">Configurer / modifier la connexion</button>
 <button class="mini secondary" id="testConn">Tester la connexion</button>
@@ -228,6 +237,7 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <div class="bo"><h5>🎯 Objectif et consignes</h5>
 <label>7. Objectif recherché et consignes du coach</label><textarea id="matchObjectif" placeholder="Objectif, consignes, tenue, état d’esprit…"></textarea>
 <label>Lien convocation Sporteasy (optionnel)</label><input id="matchSporteasy" type="url" placeholder="https://…">
+<label>Ton numéro WhatsApp (secours : les joueurs peuvent t’envoyer leur compo)</label><input id="matchCoachPhone" type="tel" placeholder="06 12 34 56 78">
 </div>
 <button class="secondary" id="saveMatch">Enregistrer et publier le match</button>
 
@@ -260,6 +270,15 @@ function ls(k,d){try{var v=localStorage.getItem(k);return v==null?d:JSON.parse(v
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 
 /* ============ Configuration cloud ============ */
+/* Configuration Firebase du projet mon-meilleur-11 (publique par nature) */
+var EMBEDDED_CFG={
+  apiKey:"AIzaSyAnYkmOILqYoFgTyR5wqrH_HSwqncH9Xvw",
+  authDomain:"mon-meilleur-11.firebaseapp.com",
+  projectId:"mon-meilleur-11",
+  storageBucket:"mon-meilleur-11.firebasestorage.app",
+  messagingSenderId:"593536876925",
+  appId:"1:593536876925:web:a719c39455f30665020c14"
+};
 var CFG=null, cloud=false, fbInit=false, MATCH=null, ANSWERS=[], DIRECTORY={}, CURRENT_MATCH_ID='none';
 var DOCS_COLL={'answers':'answers','players':'players','matches':'matches'};
 
@@ -285,7 +304,7 @@ function loadCfgFromUrl(){
   return null;
 }
 
-function boot(){ CFG=loadCfgFromUrl()||ls('astCfg',null); }
+function boot(){ CFG=loadCfgFromUrl()||ls('astCfg',null)||EMBEDDED_CFG; }
 
 function loadScript(src){
   return new Promise(function(res,rej){
@@ -296,10 +315,36 @@ function loadScript(src){
   });
 }
 
+function restProbe(){
+  var url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(CFG.projectId)+
+          '/databases/(default)/documents/matches/current?key='+encodeURIComponent(CFG.apiKey);
+  return fetch(url,{cache:'no-store'}).then(function(r){
+    if(r.status===200) return 'restok';
+    if(r.status===403) return 'rules';
+    if(r.status===400) return 'bad';
+    if(r.status===404){
+      return r.json().then(function(j){
+        var st=(j&&j.error&&j.error.status)||'', msg=(j&&j.error&&j.error.message)||'';
+        if(st==='NOT_FOUND'&&/does not exist/i.test(msg)) return 'nodb';
+        return 'restok';
+      }).catch(function(){ return 'bad' });
+    }
+    return 'bad';
+  }).catch(function(){ return 'offline' });
+}
+
 function initCloud(){
   return new Promise(function(resolve){
     if(!CFG) return resolve('off');
     if(fbInit) return resolve(cloudState);
+    restProbe().then(function(diag){
+      if(diag!=='restok'){ cloud=false; cloudState=(diag==='offline'?'cdn':diag); return resolve(cloudState) }
+      initSdk(resolve);
+    });
+  });
+}
+
+function initSdk(resolve){
     Promise.all([
       loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js'),
       loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js')
@@ -320,16 +365,17 @@ function initCloud(){
           console.warn('probe',c,e&&e.message);
           lastCloudError=c;
           if(c.indexOf('permission-denied')>=0||c.indexOf('unauthenticated')>=0){ finish('rules') }
+          else if(c.indexOf('not-found')>=0||c.indexOf('404')>=0){ finish('nodb') }
           else { finish('bad') }
         });
       }catch(e){ console.error(e); cloud=false; cloudState='bad'; resolve('bad') }
     }).catch(function(){ cloud=false; cloudState='cdn'; resolve('cdn') });
-  });
 }
 var cloudState='off', lastCloudError='';
 
 function testConnection(){
-  if(!db||!CFG) return Promise.reject(new Error('no-config'));
+  if(!CFG) return Promise.reject(new Error('no-config'));
+  if(!db) return restProbe().then(function(d){ return d==='restok'?'ok':(d==='offline'?'unavailable':d) });
   var ref=db.collection('answers').doc('_test_connexion');
   return ref.set({test:true,at:new Date().toISOString()})
     .then(function(){ return ref.delete() })
@@ -449,7 +495,7 @@ function fillCoachForm(m){
   $('matchNom').value=m.nom||''; $('matchAdversaire').value=m.adversaire||'';
   $('matchDate').value=m.date||''; $('matchAdresse').value=m.adresse||'';
   $('matchRdv').value=m.rdv||''; $('matchObjectif').value=m.objectif||'';
-  $('matchSporteasy').value=m.sporteasy||'';
+  $('matchSporteasy').value=m.sporteasy||''; $('matchCoachPhone').value=m.coachPhone||'';
   if(m.photoClassement){$('classementPreview').src=m.photoClassement;$('classementPreview').style.display='block'}
 }
 
@@ -462,6 +508,9 @@ function updateBanner(){
   }else if(cloudState==='rules'){
     b.className='banner off';
     b.innerHTML='<b>Le cloud n’accepte pas encore les réponses.</b> Le coach doit publier les règles Firestore (espace entraîneur → « Copier les règles »).';
+  }else if(cloudState==='nodb'){
+    b.className='banner off';
+    b.innerHTML='<b>Le cloud n’est pas encore activé.</b> Le coach doit créer la base Firestore (espace entraîneur ⚙️ → mise en route).';
   }else if(cloudState==='bad'){
     b.className='banner off';
     b.innerHTML='<b>Connexion au cloud impossible.</b> Le coach doit vérifier la configuration Firebase (espace entraîneur ⚙️).';
@@ -543,6 +592,25 @@ var transportText={
   'peutetre':'À voir / selon les disponibilités'
 };
 
+function coachWa(){
+  var ph=String((MATCH&&MATCH.coachPhone)||'').replace(/[^0-9]/g,'');
+  if(ph.indexOf('0')===0) ph='33'+ph.slice(1);
+  return ph;
+}
+function answerSummary(d){
+  var t='⚽ Mon 11 idéal — '+d.prenom+' '+d.nom+'\n';
+  if(d.matchNom) t+='Match : '+d.matchNom+'\n';
+  t+='Formation : '+d.formation+'\n';
+  t+='Défense : '+optText('#defense',d.defense)+'\nAttaque : '+optText('#attaque',d.attaque)+'\n';
+  t+='Onze : '+(d.players||[]).map(function(p){return p.pos+':'+p.name}).join(', ')+'\n';
+  if((d.subs||[]).length) t+='Banc : '+d.subs.map(function(x){return x[0]+':'+x[1]}).join(', ')+'\n';
+  t+='Dispo : '+(d.dispo==='oui'?'Oui':d.dispo==='non'?'Non':'À confirmer')+'\n';
+  t+='Transport : '+(transportText[d.transport]||'—')+(d.transportDetails?' ('+d.transportDetails+')':'')+'\n';
+  t+='Mon WhatsApp : '+d.whatsapp;
+  if(d.commentaire) t+='\nNote : '+d.commentaire;
+  return t;
+}
+
 function submitAnswer(){
   var inputs=[].slice.call(team.querySelectorAll('input'));
   var prenom=$('prenom').value.trim(), nom=$('nom').value.trim(), wa=$('whatsapp').value.trim();
@@ -581,12 +649,14 @@ function submitAnswer(){
     var done=function(ok,err){
       btn.disabled=false; btn.textContent='Envoyer ma proposition';
       var m=$('msg'); m.classList.remove('hidden');
+      var waHref='https://wa.me/'+coachWa()+'?text='+encodeURIComponent(answerSummary(data));
+      var waBtn='<a class="mBtn" href="'+waHref+'" target="_blank" rel="noopener">📲 Envoyer ma compo au coach par WhatsApp</a>';
       if(ok){
         m.className='ok';
-        m.innerHTML='<b>Proposition envoyée ✅</b><br>'+(cloud?'Elle est arrivée chez le coach.':'Elle est enregistrée sur cet appareil.')+' Ton identité reste invisible pour les autres joueurs.';
+        m.innerHTML='<b>Proposition envoyée ✅</b><br>'+(cloud?'Elle est arrivée chez le coach.':'Elle est enregistrée sur cet appareil.')+' Ton identité reste invisible pour les autres joueurs.'+(cloud?'':waBtn);
       }else{
         m.className='err';
-        m.innerHTML='<b>L’envoi n’a pas abouti.</b><br>Ta proposition est gardée sur cet appareil, elle partira dès que la connexion revient.'+(err?'<br><small>'+esc(err)+'</small>':'');
+        m.innerHTML='<b>L’envoi direct n’a pas abouti.</b><br>Ta proposition est gardée sur cet appareil. Envoie-la au coach par WhatsApp pour être sûr qu’il la voie.'+waBtn+(err?'<br><small>'+esc(err)+'</small>':'');
       }
       inputs.forEach(function(i){i.value='';refreshAvatar(i)});
       [1,2,3].forEach(function(i){$('subName'+i).value='';$('subPos'+i).value='';refreshSubAvatar(i)});
@@ -621,16 +691,31 @@ function submitAnswer(){
 }
 
 /* ============ Back-office ============ */
-function coachCode(){ return ls('astCoachCode','COACH2026') }
+var COACH_HASH='07c9703841bf7e7ffd9a33084bb0d1b0ba1101e07addb23fcd1ce134be632bcf';
+function sha256hex(txt){
+  return crypto.subtle.digest('SHA-256',new TextEncoder().encode(txt)).then(function(buf){
+    return Array.prototype.map.call(new Uint8Array(buf),function(b){return ('0'+b.toString(16)).slice(-2)}).join('');
+  });
+}
+function checkCoachCode(val){
+  if(window.crypto&&crypto.subtle&&crypto.subtle.digest){
+    return sha256hex(String(val)).then(function(h){ return h===COACH_HASH });
+  }
+  return Promise.resolve(String(val)==='COACH2026');
+}
 
 function renderCloudStatus(){
-  var s=$('cloudStatus'), cfg=$('cfgBox'), lb=$('linkBox');
+  var s=$('cloudStatus'), cfg=$('cfgBox'), lb=$('linkBox'), hl=$('setupHelp');
+  if(hl) hl.classList.toggle('hidden', cloud===true);
   if(cloud){
     s.innerHTML='<b style="color:#4ade80">☁️ Cloud actif</b> — projet <b>'+esc(CFG.projectId||'')+'</b>.<br>Les réponses des joueurs arrivent ici en direct.';
     cfg.classList.add('hidden'); lb.classList.remove('hidden');
   }else if(cloudState==='rules'){
     s.innerHTML='<b style="color:#ff8b8f">Règles Firestore à publier</b> — la configuration est bonne, il ne reste que l’autorisation.<br>Console Firebase → Firestore Database → Règles → colle le texte du bouton « Copier les règles » → Publier.';
     cfg.classList.remove('hidden'); lb.classList.remove('hidden');
+  }else if(cloudState==='nodb'){
+    s.innerHTML='<b style="color:#ff8b8f">Firestore n’est pas encore créé</b> — console Firebase → Firestore Database → « Créer une base de données » → mode production → emplacement europe-west → Activer. Puis reviens ici et clique « Tester la connexion ».';
+    cfg.classList.add('hidden'); lb.classList.add('hidden');
   }else if(cloudState==='bad'){
     s.innerHTML='<b style="color:#ff8b8f">Configuration refusée</b> — la configuration ne correspond pas au projet.<br>Recopie-la depuis console Firebase → Paramètres du projet → Général → application Web → Config.';
     cfg.classList.remove('hidden'); lb.classList.add('hidden');
@@ -645,7 +730,11 @@ function renderCloudStatus(){
     cfg.classList.remove('hidden'); lb.classList.add('hidden');
   }
   var inp=$('playerLink');
-  if(inp&&CFG){ inp.value=location.origin+location.pathname+'?cfg='+b64enc(JSON.stringify(CFG)) }
+  if(inp&&CFG){
+    var base=location.protocol==='file:'?location.href.split('?')[0]:location.origin+location.pathname;
+    var same=JSON.stringify(CFG)===JSON.stringify(EMBEDDED_CFG);
+    inp.value=base+(same?'':'?cfg='+b64enc(JSON.stringify(CFG)));
+  }
 }
 
 function renderCoach(){
@@ -740,11 +829,15 @@ $('secretCoach').addEventListener('pointerdown',function(){
   if(taps>=3){ taps=0; $('coachCard').classList.remove('hidden'); $('coachAccess').style.display='block'; $('coachCard').scrollIntoView({behavior:'smooth',block:'start'}) }
 });
 $('coachLogin').addEventListener('click',function(){
-  if($('coachCode').value!==coachCode()){ alert('Code entraîneur incorrect.'); return }
-  lsSet('astCoachOk',true);
-  $('coachLoginBox').classList.add('hidden');
-  $('coachPanel').classList.remove('hidden');
-  renderCloudStatus(); renderCoach();
+  var btn=this; btn.disabled=true;
+  checkCoachCode($('coachCode').value).then(function(ok){
+    btn.disabled=false;
+    if(!ok){ alert('Code entraîneur incorrect.'); return }
+    lsSet('astCoachOk',true);
+    $('coachLoginBox').classList.add('hidden');
+    $('coachPanel').classList.remove('hidden');
+    renderCloudStatus(); renderCoach();
+  },function(){ btn.disabled=false; alert('Code entraîneur incorrect.') });
 });
 
 $('toggleCfg').addEventListener('click',function(){ $('cfgBox').classList.toggle('hidden') });
@@ -758,7 +851,11 @@ $('testConn').addEventListener('click',function(){
       'permission-denied':'⚠️ Firestore refuse l’écriture : les règles ne sont pas publiées (bouton « Copier les règles »).',
       'unauthenticated':'⚠️ Firestore demande une authentification : passe les règles en accès libre pour ce projet.',
       'unavailable':'⚠️ Pas de réseau ou Firestore pas encore créé dans la console.',
-      'not-found':'⚠️ Firestore n’est pas encore créé : console Firebase → Firestore Database → Créer une base.'
+      'not-found':'⚠️ Firestore n’est pas encore créé : console Firebase → Firestore Database → Créer une base.',
+      'nodb':'⚠️ Firestore n’est pas encore créé : console Firebase → Firestore Database → « Créer une base de données » → mode production → emplacement europe-west → Activer.',
+      'rules':'⚠️ Firestore refuse l’accès : les règles ne sont pas encore publiées (bouton « Copier les règles »).',
+      'bad':'⚠️ La configuration ne correspond pas au projet : recopie-la depuis la console Firebase.',
+      'cdn':'⚠️ Pas de connexion internet depuis cet appareil.'
     };
     alert(msgs[r]||('⚠️ Réponse inattendue : '+r+'. Ouvre la console Firebase → Firestore pour vérifier que la base existe.'));
     renderCloudStatus();
@@ -808,6 +905,7 @@ $('saveMatch').addEventListener('click',function(){
       date:$('matchDate').value, adresse:$('matchAdresse').value.trim(),
       rdv:$('matchRdv').value.trim(), objectif:$('matchObjectif').value.trim(),
       sporteasy:$('matchSporteasy').value.trim(),
+      coachPhone:$('matchCoachPhone').value.trim(),
       photoClassement:ph||cur.photoClassement||'',
       updatedAt:new Date().toISOString()
     };
