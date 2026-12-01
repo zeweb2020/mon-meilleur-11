@@ -67,6 +67,7 @@ button.mini{width:auto;margin:0;padding:7px 12px;font-size:12.5px;border-radius:
 .chip.sel{background:var(--orange);color:#000;border-color:var(--orange);box-shadow:0 0 0 3px rgba(255,122,0,.25)}
 .chip.used{opacity:.42;border-style:dashed}
 .pos.drop{outline:2px dashed var(--orange);outline-offset:3px;border-radius:10px;background:rgba(255,122,0,.12)}
+.benchCard.drop{border-color:var(--orange);box-shadow:0 0 0 3px rgba(255,122,0,.25);background:#1b1206}
 .legend{background:#101010;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px;font-size:12.5px;line-height:1.55;color:#ccc}
 .strategy{font-size:13px;background:#1b1206;border:1px solid var(--orange);color:#ffcf9c;border-radius:10px;padding:10px;margin-top:10px;line-height:1.5}
 .bench{margin-top:14px;background:#101010;border:2px dashed var(--orange);border-radius:14px;padding:12px}
@@ -505,7 +506,8 @@ function refreshAvatar(input){
 }
 function refreshSubAvatar(i){
   var img=$('subAvatar'+i); if(!img) return;
-  var src=photoFor($('subName'+i).value);
+  var el=$('subName'+i);
+  var src=photoFor(el.dataset.full||el.value);
   if(src){img.src=src;img.style.display='block'}else{img.removeAttribute('src');img.style.display='none'}
 }
 
@@ -578,6 +580,16 @@ function shortFor(n){
   var rest=parts.slice(1).join(' ');
   if(rest.length<=16) return rest;
   return parts[0]+' '+rest.split(' ').map(function(w){return w.charAt(0)+'.'}).join(' ');
+}
+function assignBench(input,name){
+  if(!input||!name) return;
+  input.dataset.full=name;
+  input.value=shortFor(name);
+  var i=input.id.replace('subName','');
+  refreshSubAvatar(i);
+  pickedName='';
+  lastAssign=Date.now();
+  renderRoster();
 }
 function assignTo(input,name){
   if(!input||!name) return;
@@ -769,7 +781,10 @@ function submitAnswer(){
     m.innerHTML='<b>Le réseau n’a pas répondu à temps.</b><br>Ta compo est gardée sur cet appareil. Réessaie dans un instant, ou envoie-la au coach par WhatsApp.';
   },18000);
 
-  var subs=[1,2,3].map(function(i){return [$('subPos'+i).value,$('subName'+i).value.trim()]}).filter(function(s){return s[1]});
+  var subs=[1,2,3].map(function(i){
+    var el=$('subName'+i);
+    return [$('subPos'+i).value,((el.dataset.full||el.value)||'').trim()];
+  }).filter(function(s){return s[1]});
   var photoInput=$('photo').files[0];
   var existingPhoto=$('photoPreview').src||'';
 
@@ -812,7 +827,7 @@ function submitAnswer(){
         m.innerHTML='<b>L’envoi direct n’a pas abouti.</b><br>Ta proposition est gardée sur cet appareil. Envoie-la au coach par WhatsApp pour être sûr qu’il la voie.'+waBtn+(err?'<br><small>'+esc(err)+'</small>':'');
       }
       inputs.forEach(function(i){i.value='';delete i.dataset.full;refreshAvatar(i)});
-      [1,2,3].forEach(function(i){$('subName'+i).value='';$('subPos'+i).value='';refreshSubAvatar(i)});
+      [1,2,3].forEach(function(i){$('subName'+i).value='';delete $('subName'+i).dataset.full;$('subPos'+i).value='';refreshSubAvatar(i)});
       $('commentaire').value=''; $('motSecret').value='';
       $('photo').value=''; $('photoPreview').removeAttribute('src'); $('photoPreview').style.display='none';
       window.scrollTo({top:0,behavior:'smooth'});
@@ -979,9 +994,9 @@ function exportCsv(){
   document.addEventListener(ev,function(e){
     if(!pickedName) return;
     var posEl=e.target.closest?e.target.closest('#terrain .pos'):null;
-    if(!posEl) return;
-    e.preventDefault();
-    assignTo(posEl.querySelector('input'),pickedName);
+    if(posEl){ e.preventDefault(); assignTo(posEl.querySelector('input'),pickedName); return; }
+    var benchEl=e.target.closest?e.target.closest('.benchCard'):null;
+    if(benchEl){ e.preventDefault(); assignBench(benchEl.querySelector('input'),pickedName); }
   },{capture:true,passive:false});
 });
 document.addEventListener('click',function(e){
@@ -997,20 +1012,43 @@ document.addEventListener('dragstart',function(e){
   if(c&&e.dataTransfer) e.dataTransfer.setData('text/plain',c.getAttribute('data-name'));
 });
 document.addEventListener('dragover',function(e){
-  var p=e.target.closest?e.target.closest('#terrain .pos'):null;
-  if(p){ e.preventDefault(); p.classList.add('drop'); }
+  if(!e.target.closest) return;
+  var p=e.target.closest('#terrain .pos'), b=e.target.closest('.benchCard');
+  var el=p||b;
+  if(el){ e.preventDefault(); el.classList.add('drop'); }
 });
 document.addEventListener('dragleave',function(e){
-  var p=e.target.closest?e.target.closest('#terrain .pos'):null;
+  if(!e.target.closest) return;
+  var p=e.target.closest('#terrain .pos'), b=e.target.closest('.benchCard');
   if(p) p.classList.remove('drop');
+  if(b) b.classList.remove('drop');
 });
 document.addEventListener('drop',function(e){
-  var p=e.target.closest?e.target.closest('#terrain .pos'):null;
-  if(!p) return;
-  e.preventDefault(); p.classList.remove('drop');
+  if(!e.target.closest) return;
+  var p=e.target.closest('#terrain .pos'), b=e.target.closest('.benchCard');
+  var el=p||b;
+  if(!el) return;
+  e.preventDefault(); el.classList.remove('drop');
   var n=e.dataTransfer?e.dataTransfer.getData('text/plain'):'';
-  if(n) assignTo(p.querySelector('input'),n);
+  if(!n) return;
+  if(p) assignTo(p.querySelector('input'),n);
+  else assignBench(b.querySelector('input'),n);
 });
+/* dépôt direct sur les 3 remplaçants */
+[1,2,3].forEach(function(i){
+  var el=$('subName'+i); if(!el||!el.closest) return;
+  var card=el.closest('.benchCard');
+  ['dragover','dragenter'].forEach(function(ev){
+    el.addEventListener(ev,function(e){ e.preventDefault(); card.classList.add('drop'); });
+  });
+  el.addEventListener('dragleave',function(){ card.classList.remove('drop') });
+  el.addEventListener('drop',function(e){
+    e.preventDefault(); card.classList.remove('drop');
+    var n=e.dataTransfer?e.dataTransfer.getData('text/plain'):'';
+    if(n) assignBench(el,n);
+  });
+});
+
 team.addEventListener('input',function(e){
   if(e.target.matches('input')){
     delete e.target.dataset.full;
