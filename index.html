@@ -54,6 +54,15 @@ button.mini{width:auto;margin:0;padding:7px 12px;font-size:12.5px;border-radius:
 .avatar{width:30px;height:30px;border-radius:50%;object-fit:cover;border:2px solid var(--orange);display:none;margin:0 auto 3px}
 .pos .label{display:block;color:#fff;font-size:10px;font-weight:800;margin-bottom:3px;cursor:pointer;text-decoration:underline dotted;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 .pos input{width:100%;text-align:center;font-size:12px;padding:8px 3px;border-radius:8px;border:1px solid var(--orange);background:#000;color:#fff;font-weight:700}
+.rosterBox{margin-top:10px;background:#101010;border:1px solid var(--line);border-radius:12px;padding:12px}
+.rosterHead{display:flex;justify-content:space-between;align-items:center;font-size:13.5px}
+.rosterHead b{color:var(--orange)}
+.rosterHead span{color:#888;font-size:11.5px;font-weight:700}
+.roster{display:flex;flex-wrap:wrap;gap:6px;max-height:158px;overflow:auto;margin-top:8px;padding-right:2px}
+.chip{background:#1a1a1a;border:1px solid #3a3a3a;color:#eee;border-radius:20px;padding:7px 11px;font-size:12.5px;font-weight:700;cursor:pointer;user-select:none;-webkit-user-select:none;transition:.15s}
+.chip.sel{background:var(--orange);color:#000;border-color:var(--orange);box-shadow:0 0 0 3px rgba(255,122,0,.25)}
+.chip.used{opacity:.42;border-style:dashed}
+.pos.drop{outline:2px dashed var(--orange);outline-offset:3px;border-radius:10px;background:rgba(255,122,0,.12)}
 .legend{background:#101010;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px;font-size:12.5px;line-height:1.55;color:#ccc}
 .strategy{font-size:13px;background:#1b1206;border:1px solid var(--orange);color:#ffcf9c;border-radius:10px;padding:10px;margin-top:10px;line-height:1.5}
 .bench{margin-top:14px;background:#101010;border:2px dashed var(--orange);border-radius:14px;padding:12px}
@@ -134,6 +143,11 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 </select>
 <div id="strategyText" class="strategy"></div>
 
+<div class="rosterBox">
+<div class="rosterHead"><b>👥 Joueurs de l’équipe</b><span id="placedCount">0 / 11 placés</span></div>
+<div class="help">Touche un nom, puis touche le poste sur le terrain. Sur ordinateur, tu peux aussi glisser le nom directement sur le poste.</div>
+<div id="roster" class="roster"></div>
+</div>
 <div class="pitchWrap"><div id="tip"></div><div id="terrain" class="pitch"><div id="team" class="team"></div></div></div>
 <div class="legend">Le terrain s’adapte automatiquement à la formation et aux stratégies choisies. Tous les postes restent toujours à l’intérieur du terrain.</div>
 
@@ -241,6 +255,10 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <label>4. Date et heure du match</label><input id="matchDate" type="datetime-local">
 <label>5. Adresse du match</label><input id="matchAdresse" placeholder="Adresse complète du stade">
 <label>6. Heure + lieu de rendez-vous / départ</label><input id="matchRdv" placeholder="Exemple : 13h30 — parking du club">
+</div>
+<div class="bo"><h5>👥 Liste des joueurs</h5>
+<div class="help">Un nom par ligne. C’est cette liste que les joueurs verront pour composer leur onze.</div>
+<textarea id="matchRoster" style="min-height:170px" placeholder="Prénom Nom"></textarea>
 </div>
 <div class="bo"><h5>🎯 Objectif et consignes</h5>
 <label>7. Objectif recherché et consignes du coach</label><textarea id="matchObjectif" placeholder="Objectif, consignes, tenue, état d’esprit…"></textarea>
@@ -478,13 +496,62 @@ function photoFor(name){
 function refreshAvatar(input){
   var img=team.querySelector('[data-avatar="'+input.dataset.pos+'"]');
   if(!img) return;
-  var src=photoFor(input.value);
+  var src=photoFor(input.dataset.full||input.value);
   if(src){img.src=src;img.style.display='block'}else{img.removeAttribute('src');img.style.display='none'}
 }
 function refreshSubAvatar(i){
   var img=$('subAvatar'+i); if(!img) return;
   var src=photoFor($('subName'+i).value);
   if(src){img.src=src;img.style.display='block'}else{img.removeAttribute('src');img.style.display='none'}
+}
+
+var DEFAULT_ROSTER=["Mathis Barrot Gruson","Ilyas Marzoug","Gabriel Machala Puissant","Muatasam Temmouche","Thomas Flégar","Melian Estebeteguy Souza","Antton Gandara","Lenny Gibert","Timeo Labeylie","Mateo Corion","Matheo Glantzlin","Jon Latxague","Luca Aubin","David Taki","Salah Khallouki","Aaron Dylbaitys","Xabi Lubcke","Kilian Orthet","Lucas Arla","Amine Addi","Nabil Chibani","Tareq Cherigui","Moussa Sacko","Arthur Bernardot Etchaide","Bixente Itoiz","Gabriel Navarro","Tilian Gonon","Ruben Favre--Baissi","Etan Camou","Yohan Cete"];
+
+var pickedName='';
+function rosterList(){
+  var r=(MATCH&&MATCH.roster&&MATCH.roster.length)?MATCH.roster:null;
+  return r||DEFAULT_ROSTER;
+}
+function placedCount(){
+  var ins=team.querySelectorAll('input'), n=0;
+  for(var i=0;i<ins.length;i++) if(ins[i].value.trim()) n++;
+  return n+' / '+ins.length+' placés';
+}
+function renderRoster(){
+  var box=$('roster'); if(!box) return;
+  var used={}, ins=team.querySelectorAll('input');
+  for(var i=0;i<ins.length;i++){ var v=(ins[i].dataset.full||ins[i].value).trim(); if(v) used[norm(v)]=true; }
+  var h='';
+  rosterList().forEach(function(n){
+    h+='<div class="chip'+(used[norm(n)]?' used':'')+(pickedName===n?' sel':'')+'" data-name="'+esc(n)+'" draggable="true">'+esc(n)+'</div>';
+  });
+  box.innerHTML=h;
+  var pc=$('placedCount'); if(pc) pc.textContent=placedCount();
+}
+var lastAssign=0;
+function fitFont(input){
+  if(!input) return;
+  var n=(input.value||'').length;
+  var fs=n<=9?12:(n<=12?11:(n<=15?10:(n<=18?9:8)));
+  input.style.fontSize=fs+'px';
+  input.style.letterSpacing=n>13?'-0.2px':'0';
+}
+function shortFor(n){
+  var parts=String(n).trim().split(/\s+/);
+  if(parts.length<2) return String(n);
+  var rest=parts.slice(1).join(' ');
+  if(rest.length<=16) return rest;
+  return parts[0]+' '+rest.split(' ').map(function(w){return w.charAt(0)+'.'}).join(' ');
+}
+function assignTo(input,name){
+  if(!input||!name) return;
+  input.dataset.full=name;
+  input.value=shortFor(name);
+  fitFont(input);
+  refreshAvatar(input);
+  pickedName='';
+  lastAssign=Date.now();
+  renderRoster();
 }
 
 /* ============ Fiche match ============ */
@@ -512,6 +579,7 @@ function showMatch(){
     h+='<a class="mBtn" href="'+esc(safe)+'" target="_blank" rel="noopener">🔗 '+esc(l.t||'Ouvrir le lien')+'</a>';
   });
   box.innerHTML=h;
+  renderRoster();
 }
 
 function fillCoachForm(m){
@@ -520,6 +588,7 @@ function fillCoachForm(m){
   $('matchDate').value=m.date||''; $('matchAdresse').value=m.adresse||'';
   $('matchRdv').value=m.rdv||''; $('matchObjectif').value=m.objectif||'';
   $('matchSporteasy').value=m.sporteasy||''; $('matchCoachPhone').value=m.coachPhone||'';
+  $('matchRoster').value=((m.roster&&m.roster.length)?m.roster:DEFAULT_ROSTER).join('\n');
   for(var li=1;li<=4;li++){
     var lk=(m.links&&m.links[li-1])||{};
     $('linkT'+li).value=lk.t||''; $('linkU'+li).value=lk.u||'';
@@ -667,7 +736,7 @@ function submitAnswer(){
     var data={
       prenom:prenom, nom:nom, whatsmapp:undefined, whatsapp:wa, photo:ph,
       pied:$('pied').value, formation:$('formation').value, defense:$('defense').value, attaque:$('attaque').value,
-      players:inputs.map(function(i){return {pos:i.dataset.pos,name:i.value.trim()}}),
+      players:inputs.map(function(i){return {pos:i.dataset.pos,name:(i.dataset.full||i.value).trim()}}),
       subs:subs, dispo:$('dispo').value, transport:$('transport').value,
       transportDetails:$('transportDetails').value, postePrefere:$('postePrefere').value,
       objectifPerso:$('objectifPerso').value, commentaire:$('commentaire').value.trim(), motSecret:$('motSecret').value.trim(),
@@ -696,7 +765,7 @@ function submitAnswer(){
         m.className='err';
         m.innerHTML='<b>L’envoi direct n’a pas abouti.</b><br>Ta proposition est gardée sur cet appareil. Envoie-la au coach par WhatsApp pour être sûr qu’il la voie.'+waBtn+(err?'<br><small>'+esc(err)+'</small>':'');
       }
-      inputs.forEach(function(i){i.value='';refreshAvatar(i)});
+      inputs.forEach(function(i){i.value='';delete i.dataset.full;refreshAvatar(i)});
       [1,2,3].forEach(function(i){$('subName'+i).value='';$('subPos'+i).value='';refreshSubAvatar(i)});
       $('commentaire').value=''; $('motSecret').value='';
       $('photo').value=''; $('photoPreview').removeAttribute('src'); $('photoPreview').style.display='none';
@@ -853,7 +922,58 @@ function exportCsv(){
 }
 
 /* ============ Évènements ============ */
-terrain.addEventListener('click',function(e){var p=e.target.dataset.pos;if(p&&POSTES[p])showTip(p)});
+/* toucher un nom puis un poste */
+['mousedown','touchstart'].forEach(function(ev){
+  document.addEventListener(ev,function(e){
+    if(!pickedName) return;
+    var posEl=e.target.closest?e.target.closest('#terrain .pos'):null;
+    if(!posEl) return;
+    e.preventDefault();
+    assignTo(posEl.querySelector('input'),pickedName);
+  },{capture:true,passive:false});
+});
+document.addEventListener('click',function(e){
+  var chip=e.target.closest?e.target.closest('#roster .chip'):null;
+  if(!chip) return;
+  var n=chip.getAttribute('data-name');
+  pickedName=(pickedName===n)?'':n;
+  renderRoster();
+},true);
+/* glisser-déposer (ordinateur) */
+document.addEventListener('dragstart',function(e){
+  var c=e.target.closest?e.target.closest('#roster .chip'):null;
+  if(c&&e.dataTransfer) e.dataTransfer.setData('text/plain',c.getAttribute('data-name'));
+});
+document.addEventListener('dragover',function(e){
+  var p=e.target.closest?e.target.closest('#terrain .pos'):null;
+  if(p){ e.preventDefault(); p.classList.add('drop'); }
+});
+document.addEventListener('dragleave',function(e){
+  var p=e.target.closest?e.target.closest('#terrain .pos'):null;
+  if(p) p.classList.remove('drop');
+});
+document.addEventListener('drop',function(e){
+  var p=e.target.closest?e.target.closest('#terrain .pos'):null;
+  if(!p) return;
+  e.preventDefault(); p.classList.remove('drop');
+  var n=e.dataTransfer?e.dataTransfer.getData('text/plain'):'';
+  if(n) assignTo(p.querySelector('input'),n);
+});
+team.addEventListener('input',function(e){
+  if(e.target.matches('input')){
+    delete e.target.dataset.full;
+    fitFont(e.target);
+    var pc=$('placedCount'); if(pc) pc.textContent=placedCount();
+  }
+});
+team.addEventListener('change',function(e){
+  if(e.target.matches('input')) renderRoster();
+});
+
+terrain.addEventListener('click',function(e){
+  if(Date.now()-lastAssign<500) return;
+  var p=e.target.dataset.pos;if(p&&POSTES[p])showTip(p)
+});
 terrain.addEventListener('input',function(e){if(e.target.matches('input')){hideTip();refreshAvatar(e.target)}});
 [1,2,3].forEach(function(i){$('subName'+i).addEventListener('input',function(){refreshSubAvatar(i)})});
 $('formation').addEventListener('change',function(){render(true)});
@@ -879,6 +999,7 @@ $('coachLogin').addEventListener('click',function(){
     lsSet('astCoachOk',true);
     $('coachLoginBox').classList.add('hidden');
     $('coachPanel').classList.remove('hidden');
+    if(!$('matchRoster').value) $('matchRoster').value=((MATCH&&MATCH.roster&&MATCH.roster.length)?MATCH.roster:DEFAULT_ROSTER).join('\n');
     renderCloudStatus(); renderCoach();
   },function(){ btn.disabled=false; alert('Code entraîneur incorrect.') });
 });
@@ -960,6 +1081,7 @@ $('saveMatch').addEventListener('click',function(){
       sporteasy:$('matchSporteasy').value.trim(),
       coachPhone:$('matchCoachPhone').value.trim(),
       links:[1,2,3,4].map(function(i){return {t:$('linkT'+i).value.trim(),u:$('linkU'+i).value.trim()}}).filter(function(l){return l.u}),
+      roster:$('matchRoster').value.split('\n').map(function(x){return x.trim()}).filter(function(x){return x.length>1}),
       photoClassement:ph||cur.photoClassement||'',
       updatedAt:new Date().toISOString()
     };
@@ -1001,6 +1123,8 @@ document.addEventListener('click',function(e){
 /* ============ Démarrage ============ */
 boot();
 render(false);
+renderRoster();
+[].forEach.call(team.querySelectorAll('input'),fitFont);
 loadLocal();
 try{
   if(new URLSearchParams(location.search).get('coach')){
