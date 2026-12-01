@@ -59,6 +59,10 @@ button.mini{width:auto;margin:0;padding:7px 12px;font-size:12.5px;border-radius:
 .rosterHead b{color:var(--orange)}
 .rosterHead span{color:#888;font-size:11.5px;font-weight:700}
 .roster{display:flex;flex-wrap:wrap;gap:6px;max-height:158px;overflow:auto;margin-top:8px;padding-right:2px}
+.chip{display:inline-flex;align-items:center;gap:7px}
+.cav{width:22px;height:22px;border-radius:50%;background:#2a2a2a;color:#ffb066;font-size:11px;line-height:1;font-weight:900;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;flex:0 0 22px}
+.cav img{width:100%;height:100%;object-fit:cover}
+.chip.sel .cav{background:#ffe0bf;color:#000}
 .chip{background:#1a1a1a;border:1px solid #3a3a3a;color:#eee;border-radius:20px;padding:7px 11px;font-size:12.5px;font-weight:700;cursor:pointer;user-select:none;-webkit-user-select:none;transition:.15s}
 .chip.sel{background:var(--orange);color:#000;border-color:var(--orange);box-shadow:0 0 0 3px rgba(255,122,0,.25)}
 .chip.used{opacity:.42;border-style:dashed}
@@ -523,7 +527,9 @@ function renderRoster(){
   for(var i=0;i<ins.length;i++){ var v=(ins[i].dataset.full||ins[i].value).trim(); if(v) used[norm(v)]=true; }
   var h='';
   rosterList().forEach(function(n){
-    h+='<div class="chip'+(used[norm(n)]?' used':'')+(pickedName===n?' sel':'')+'" data-name="'+esc(n)+'" draggable="true">'+esc(n)+'</div>';
+    var ph=photoForName(n);
+    var av='<span class="cav">'+(ph?'<img src="'+ph+'" alt="">':esc(initialOf(n)))+'</span>';
+    h+='<div class="chip'+(used[norm(n)]?' used':'')+(pickedName===n?' sel':'')+'" data-name="'+esc(n)+'" draggable="true">'+av+esc(n)+'</div>';
   });
   box.innerHTML=h;
   var pc=$('placedCount'); if(pc) pc.textContent=placedCount();
@@ -535,6 +541,36 @@ function fitFont(input){
   var fs=n<=9?12:(n<=12?11:(n<=15?10:(n<=18?9:8)));
   input.style.fontSize=fs+'px';
   input.style.letterSpacing=n>13?'-0.2px':'0';
+}
+function matchRoster(prenom,nom){
+  var full=norm(prenom+' '+nom), list=rosterList();
+  for(var i=0;i<list.length;i++){ if(norm(list[i])===full) return list[i]; }
+  var f=norm(prenom).charAt(0), last=norm(nom), hits=[];
+  list.forEach(function(n){
+    var p=norm(n).split(' ');
+    if(p.slice(1).join(' ')===last && p[0].charAt(0)===f) hits.push(n);
+  });
+  return hits.length===1?hits[0]:'';
+}
+function initialOf(n){ return (String(n).trim().charAt(0)||'?').toUpperCase() }
+function photoForName(name){
+  var k=norm(name);
+  var p=DIRECTORY[k]||ls('astPlayers',{})[k];
+  if(p&&p.photo) return p.photo;
+  var parts=k.split(' ');
+  if(parts.length>1){
+    var last=parts.slice(1).join(' ');
+    var hits=[];
+    var all=ls('astPlayers',{});
+    Object.keys(DIRECTORY).forEach(function(kk){ all[kk]=DIRECTORY[kk] });
+    Object.keys(all).forEach(function(kk){
+      var pp=all[kk]; if(!pp||!pp.photo) return;
+      var kp=kk.split(' ');
+      if(kp.slice(1).join(' ')===last) hits.push(pp.photo);
+    });
+    if(hits.length) return hits[0];
+  }
+  return '';
 }
 function shortFor(n){
   var parts=String(n).trim().split(/\s+/);
@@ -650,10 +686,17 @@ function startCloudListeners(){
   },function(e){ console.warn('match',e) });
 
   db.collection('players').onSnapshot(function(snap){
-    var d={}; snap.forEach(function(doc){ d[doc.id]=doc.data() }); DIRECTORY=d;
+    var d={};
+    snap.forEach(function(doc){
+      var o=doc.data()||{};
+      d[doc.id]=o;
+      if(o.prenom||o.nom) d[norm((o.prenom||'')+' '+(o.nom||''))]=o;
+    });
+    DIRECTORY=d;
     var all=team.querySelectorAll('input');
     for(var i=0;i<all.length;i++) refreshAvatar(all[i]);
     [1,2,3].forEach(refreshSubAvatar);
+    renderRoster();
   },function(e){ console.warn('players',e) });
 
   db.collection('answers').orderBy('createdAt','desc').onSnapshot(function(snap){
@@ -748,7 +791,10 @@ function submitAnswer(){
     // annuaire photos (partagé, sans données sensibles)
     var key=norm(prenom+' '+nom);
     var dirEntry={prenom:prenom,nom:nom,photo:ph,updatedAt:new Date().toISOString()};
-    var localPlayers=ls('astPlayers',{}); localPlayers[key]=dirEntry; lsSet('astPlayers',localPlayers);
+    var localPlayers=ls('astPlayers',{}); localPlayers[key]=dirEntry;
+    var matched=matchRoster(prenom,nom);
+    if(matched&&norm(matched)!==key){ localPlayers[norm(matched)]=dirEntry; DIRECTORY[norm(matched)]=dirEntry; }
+    lsSet('astPlayers',localPlayers);
     DIRECTORY[key]=dirEntry;
 
     var done=function(ok,err){
@@ -788,6 +834,12 @@ function submitAnswer(){
       var write=db.collection('answers').doc(id).set(data)
         .then(function(){
           return db.collection('players').doc(norm(prenom+' '+nom).replace(/[^a-z0-9]+/g,'-')).set(dirEntry);
+        })
+        .then(function(){
+          var m2=matchRoster(prenom,nom);
+          if(m2&&norm(m2)!==norm(prenom+' '+nom)){
+            return db.collection('players').doc(norm(m2).replace(/[^a-z0-9]+/g,'-')).set(dirEntry).catch(function(){});
+          }
         });
       Promise.race([write.then(function(){return 'ok'}), new Promise(function(res){ setTimeout(function(){res('slow')},14000) })])
         .then(function(res){
