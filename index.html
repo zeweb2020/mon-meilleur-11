@@ -910,7 +910,9 @@ function submitAnswer(){
     var waBtn='<a class="mBtn" href="'+waHref+'" target="_blank" rel="noopener">\U0001F4F2 Envoyer ma compo au coach (WhatsApp)</a>';
     if(ok){
       m.className='ok';
-      m.innerHTML='<b>Envoyée \u2705</b><br>Ta compo est arrivée chez le coach.';
+      m.innerHTML='<b>Envoyée \u2705</b><br>Ta compo est arrivée chez le coach.'+
+        '<div class="help" style="margin-top:8px">Tu peux aussi lui envoyer une copie par WhatsApp :</div>'+
+        '<a class="mBtn" href="'+waHref+'" target="_blank" rel="noopener">📲 Envoyer aussi au coach par WhatsApp</a>';
     }else{
       m.className='err';
       m.innerHTML='<b>L’envoi direct n’a pas abouti</b> — ta compo est prête. Appuie sur le bouton : WhatsApp s’ouvre avec le message déjà écrit, tu n’as plus qu’à l’envoyer au coach, il l’importera en un clic.'+waBtn+(err==='lent'?'':'');
