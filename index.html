@@ -1012,12 +1012,13 @@ function renderCloudStatus(){
   }
 }
 
+var answerFilter='all';
 function renderCoach(){
   if($('coachPanel').classList.contains('hidden')) return;
   var list=ANSWERS.slice();
   var mid=CURRENT_MATCH_ID;
   var forMatch=list.filter(function(s){return computeMatchId(s.match)===mid});
-  var shown=forMatch.length?forMatch:list;
+  var shown=(answerFilter==='match')?forMatch:list;
 
   var dispoYes=shown.filter(function(s){return s.dispo==='oui'}).length;
   var dispoNo=shown.filter(function(s){return s.dispo==='non'}).length;
@@ -1033,8 +1034,14 @@ function renderCoach(){
   var topP=Object.keys(pcount).sort(function(a,b){return pcount[b]-pcount[a]}).slice(0,8)
     .map(function(k){return esc(k)+' ('+pcount[k]+')'}).join(' · ')||'—';
 
+  var mid2=(MATCH&&MATCH.nom)?(esc(MATCH.nom)+(MATCH.date?' — '+esc(fmtDate(MATCH.date)):'')):'aucun match publié';
   $('stats').innerHTML=
-    '<div class="stat"><b>'+shown.length+'</b> réponse'+(shown.length>1?'s':'')+' '+(forMatch.length?'pour ce match':'au total')+' · <span style="color:#4ade80">'+dispoYes+' dispo</span> · <span style="color:#ffcf9c">'+dispoMaybe+' à confirmer</span> · <span style="color:#ff8b8f">'+dispoNo+' indispo</span></div>'+
+    '<div class="tabs">'+
+      '<button data-filter="all" class="'+(answerFilter==='all'?'act':'')+'">Toutes ('+list.length+')</button>'+
+      '<button data-filter="match" class="'+(answerFilter==='match'?'act':'')+'">Ce match ('+forMatch.length+')</button>'+
+    '</div>'+
+    '<div class="help" style="margin:-4px 0 6px">Match en cours : <b>'+mid2+'</b> · tes réponses ne disparaissent jamais, sauf si tu cliques « Supprimer ».</div>'+
+    '<div class="stat"><b>'+shown.length+'</b> réponse'+(shown.length>1?'s':'')+' '+(answerFilter==='match'?'pour ce match':'au total')+' · <span style="color:#4ade80">'+dispoYes+' dispo</span> · <span style="color:#ffcf9c">'+dispoMaybe+' à confirmer</span> · <span style="color:#ff8b8f">'+dispoNo+' indispo</span></div>'+
     '<div class="stat"><b>Formations les plus choisies :</b> '+topF+'</div>'+
     '<div class="stat"><b>Joueurs les plus cités :</b> '+topP+'</div>';
 
@@ -1050,6 +1057,8 @@ function renderCoach(){
     h+='<div class="sub">'+ph+'<b>'+nm+'</b>'+badgeForDispo(s.dispo)+
       '<br><b>WhatsApp :</b> <a style="color:#4ade80" href="https://wa.me/'+esc(String(s.whatsapp||'').replace(/[^0-9]/g,'').replace(/^0/,'33'))+'" target="_blank" rel="noopener">'+esc(s.whatsapp||'—')+'</a>'+
       '<br><b>Pied fort :</b> '+esc(s.pied)+
+      (s.matchNom?'<br><b>Match :</b> '+esc(s.matchNom)+(s.matchDate?' — '+esc(fmtDate(s.matchDate)):'')+
+        (computeMatchId(s.match)!==CURRENT_MATCH_ID?' <span style="color:#888;font-size:11px">(match précédent)</span>':'<span style="color:#4ade80;font-size:11px"> (match en cours)</span>'):'<br><b>Match :</b> <span style="color:#888">hors match</span>')+
       '<br><b>Formation :</b> '+esc(s.formation)+
       '<br><b>Défense :</b> '+esc(optText('#defense',s.defense))+
       '<br><b>Attaque :</b> '+esc(optText('#attaque',s.attaque))+
@@ -1326,6 +1335,8 @@ $('refreshBtn').addEventListener('click',function(){
 $('exportBtn').addEventListener('click',exportCsv);
 
 document.addEventListener('click',function(e){
+  var f=e.target.getAttribute&&e.target.getAttribute('data-filter');
+  if(f){ answerFilter=f; renderCoach(); return; }
   var id=e.target.getAttribute&&e.target.getAttribute('data-del');
   if(!id) return;
   if(!confirm('Supprimer cette réponse ?')) return;
