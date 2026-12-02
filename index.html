@@ -402,7 +402,7 @@ function initSdk(resolve){
       try{
         if(!window.firebase.apps.length) window.firebase.initializeApp(CFG);
         db=window.firebase.firestore();
-        try{ db.enablePersistence({synchronizeTabs:true}).catch(function(){}); }catch(e){}
+        /* pas de cache local : il validait des écritures que le serveur refusait */
         fbInit=true;
         // Test réel : lire le document du match (avec délai maxi)
         var settled=false;
@@ -759,29 +759,108 @@ function coachWa(){
   if(ph.indexOf('0')===0) ph='33'+ph.slice(1);
   return ph;
 }
+var POS_ORDER={GK:0,DG:1,DC:2,DD:3,MDC:4,MG:5,MC:6,MD:7,M10:8,AG:9,BU:10,AD:11};
+function sortedPlayers(d){
+  return (d.players||[]).slice().sort(function(a,b){
+    return (POS_ORDER[a.pos]||0)-(POS_ORDER[b.pos]||0);
+  });
+}
 function answerSummary(d){
-  var t='⚽ Mon 11 idéal — '+d.prenom+' '+d.nom+'\n';
+  var t='11 IDÉAL — '+d.prenom+' '+d.nom+'\n';
   if(d.matchNom) t+='Match : '+d.matchNom+'\n';
-  t+='Formation : '+d.formation+'\n';
-  t+='Défense : '+optText('#defense',d.defense)+'\nAttaque : '+optText('#attaque',d.attaque)+'\n';
-  t+='Onze : '+(d.players||[]).map(function(p){return p.pos+':'+p.name}).join(', ')+'\n';
-  if((d.subs||[]).length) t+='Banc : '+d.subs.map(function(x){return x[0]+':'+x[1]}).join(', ')+'\n';
-  t+='Dispo : '+(d.dispo==='oui'?'Oui':d.dispo==='non'?'Non':'À confirmer')+'\n';
+  t+=d.formation+' — '+optText('#defense',d.defense)+' — '+optText('#attaque',d.attaque)+'\n';
+  t+='\n';
+  sortedPlayers(d).forEach(function(p){
+    var lab=(p.pos+'   ').slice(0,3);
+    t+=lab+' '+p.name+'\n';
+  });
+  if((d.subs||[]).length) t+='\nBanc : '+d.subs.map(function(x){return x[0]+' '+x[1]}).join(' · ')+'\n';
+  t+='\nDispo : '+(d.dispo==='oui'?'Oui':d.dispo==='non'?'Non':'À confirmer')+'\n';
   t+='Transport : '+(transportText[d.transport]||'—')+(d.transportDetails?' ('+d.transportDetails+')':'')+'\n';
-  t+='Mon WhatsApp : '+d.whatsapp;
+  t+='WhatsApp : '+d.whatsapp;
   if(d.commentaire) t+='\nNote : '+d.commentaire;
   return t;
 }
 
+/* --- écriture REST (statut HTTP réel, indépendant du cache) --- */
+function toREST(v){
+  if(v===null||v===undefined) return {nullValue:null};
+  if(typeof v==='string') return {stringValue:v};
+  if(typeof v==='boolean') return {booleanValue:v};
+  if(typeof v==='number') return (v%1===0)?{integerValue:String(v)}:{doubleValue:v};
+  if(Object.prototype.toString.call(v)==='[object Array]') return {arrayValue:{values:v.map(toREST)}};
+  if(typeof v==='object'){
+    var f={};
+    Object.keys(v).forEach(function(k){ if(v[k]!==undefined) f[k]=toREST(v[k]) });
+    return {mapValue:{fields:f}};
+  }
+  return {nullValue:null};
+}
+function restWrite(path,obj){
+  var url='https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(CFG.projectId)+
+          '/databases/(default)/documents/'+path+'?key='+encodeURIComponent(CFG.apiKey);
+  var fields=toREST(obj).mapValue.fields;
+  return fetch(url,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:fields})})
+    .then(function(r){
+      if(r.ok) return true;
+      return r.text().then(function(t){ throw new Error('HTTP '+r.status) });
+    });
+}
+
+/* --- code compact : les joueurs sont désignés par leur rang dans la liste --- */
+function rosterSig(){
+  var j=rosterList().join('|'), h=5381;
+  for(var i=0;i<j.length;i++){ h=((h<<5)+h+j.charCodeAt(i))|0 }
+  return Math.abs(h).toString(36).slice(0,6);
+}
+function rosterIndex(name){
+  var list=rosterList(), k=norm(name);
+  for(var i=0;i<list.length;i++) if(norm(list[i])===k) return i+1;
+  return 0;
+}
 function packAnswer(d){
-  var arr=[1,d.prenom,d.nom,d.whatsapp,d.pied,d.formation,d.defense,d.attaque,
+  var posCodes={GK:1,DG:2,DC:3,DD:4,MDC:5,MG:6,MC:7,MD:8,M10:9,AG:10,BU:11,AD:12};
+  var home=Object.keys(FORMATIONS).indexOf(d.formation)+1;
+  var defI=Object.keys(DEFENSE).indexOf(d.defense)+1;
+  var atkI=Object.keys(ATTAQUE).indexOf(d.attaque)+1;
+  var comp=(d.players||[]).map(function(p){return rosterIndex(p.name)});
+  var bench=(d.subs||[]).map(function(s){return (posCodes[s[0]]||0)+'.'+rosterIndex(s[1])});
+  var allOk=comp.every(function(x){return x>0}) && bench.every(function(s){return !/\.0$/.test(s)});
+  if(allOk && home>0 && defI>0 && atkI>0){
+    var arr=[2,d.prenom,d.nom,d.whatsapp,d.pied,home,defI,atkI,comp,bench,
+      d.dispo,d.transport,d.transportDetails,d.postePrefere,d.objectifPerso,
+      (d.commentaire||'').slice(0,120),(d.motSecret||'').slice(0,120),
+      d.matchNom||'',d.createdAt,rosterSig()];
+    return '2.'+b64enc(JSON.stringify(arr));
+  }
+  var arr1=[1,d.prenom,d.nom,d.whatsapp,d.pied,d.formation,d.defense,d.attaque,
     (d.players||[]).map(function(p){return p.pos+'='+p.name}),
     (d.subs||[]).map(function(s){return s[0]+'='+s[1]}),
-    d.dispo,d.transport,d.transportDetails,d.postePrefere,d.objectifPerso,d.commentaire,d.motSecret,d.matchNom||'',d.createdAt];
-  return b64enc(JSON.stringify(arr));
+    d.dispo,d.transport,d.transportDetails,d.postePrefere,d.objectifPerso,
+    (d.commentaire||'').slice(0,120),(d.motSecret||'').slice(0,120),
+    d.matchNom||'',d.createdAt];
+  return '1.'+b64enc(JSON.stringify(arr1));
 }
-function unpackAnswer(code){
-  var a=JSON.parse(b64dec(code));
+function unpackAnswer(raw){
+  raw=String(raw||'');
+  var ver=(raw.split('.')[0]||'1')==='2'?2:1;
+  var body=raw.indexOf('.')>=0?raw.slice(raw.indexOf('.')+1):raw;
+  var a=JSON.parse(b64dec(body));
+  if(ver===2){
+    var homes=Object.keys(FORMATIONS), defs=Object.keys(DEFENSE), atks=Object.keys(ATTAQUE);
+    var posNames={1:'GK',2:'DG',3:'DC',4:'DD',5:'MDC',6:'MG',7:'MC',8:'MD',9:'M10',10:'AG',11:'BU',12:'AD'};
+    var list=rosterList();
+    var nm=function(i){ var n=list[i-1]; if(!n) throw new Error('index'); return n };
+    return {
+      prenom:a[1],nom:a[2],whatsapp:a[3],pied:a[4],
+      formation:homes[a[5]-1],defense:defs[a[6]-1],attaque:atks[a[7]-1],
+      players:(a[8]||[]).map(function(ix,k){ return {pos:(FORMATIONS[homes[a[5]-1]]||[]).slice().reverse().reduce(function(acc,l){return acc.concat(l)},[])[k]||'',name:nm(ix)} }),
+      subs:(a[9]||[]).map(function(s){ var p=s.split('.'); return [posNames[p[0]]||'', nm(parseInt(p[1],10))] }),
+      dispo:a[10],transport:a[11],transportDetails:a[12],postePrefere:a[13],
+      objectifPerso:a[14],commentaire:a[15],motSecret:a[16],matchNom:a[17],createdAt:a[18],
+      photo:'',match:null,_imported:true
+    };
+  }
   if(!a||a[0]!==1) throw new Error('format');
   return {
     prenom:a[1],nom:a[2],whatsapp:a[3],pied:a[4],formation:a[5],defense:a[6],attaque:a[7],
@@ -826,7 +905,7 @@ function submitAnswer(){
     btn.disabled=false; btn.textContent='Envoyer ma proposition';
     m.classList.remove('hidden');
     var code=packAnswer(data);
-    var txt=answerSummary(data)+'\n\n#AST11:'+code+'#';
+    var txt=answerSummary(data)+'\n\n— ne pas modifier la ligne suivante —\n#AST11:'+code+'#';
     var waHref='https://wa.me/'+coachWa()+'?text='+encodeURIComponent(txt);
     var waBtn='<a class="mBtn" href="'+waHref+'" target="_blank" rel="noopener">\U0001F4F2 Envoyer ma compo au coach (WhatsApp)</a>';
     if(ok){
@@ -868,17 +947,16 @@ function submitAnswer(){
     lsSet('astPlayers',localPlayers);
     DIRECTORY[key]=dirEntry;
 
-    if(cloud&&db){
+    if(cloud){
       var id=key.replace(/[^a-z0-9]+/g,'-')+'_'+b64enc(computeMatchId(MATCH)).slice(0,14);
-      var write=db.collection('answers').doc(id).set(data)
-        .then(function(){ return db.collection('players').doc(key.replace(/[^a-z0-9]+/g,'-')).set(dirEntry) })
-        .then(function(){
-          var m2=matchRoster(prenom,nom);
-          if(m2&&norm(m2)!==key) return db.collection('players').doc(norm(m2).replace(/[^a-z0-9]+/g,'-')).set(dirEntry).catch(function(){});
-        });
-      Promise.race([write.then(function(){return 'ok'}), new Promise(function(res){ setTimeout(function(){res('slow')},12000) })])
+      var jobs=[restWrite('answers/'+id,data),
+                restWrite('players/'+key.replace(/[^a-z0-9]+/g,'-'),dirEntry)];
+      var m2=matchRoster(prenom,nom);
+      if(m2&&norm(m2)!==key) jobs.push(restWrite('players/'+norm(m2).replace(/[^a-z0-9]+/g,'-'),dirEntry).catch(function(){}));
+      Promise.race([Promise.all(jobs).then(function(){return 'ok'}),
+                    new Promise(function(res){ setTimeout(function(){res('slow')},12000) })])
         .then(function(res){ saveLocal(); done(res==='ok',res==='ok'?'':'lent') })
-        .catch(function(e){ saveLocal(); done(false,e&&e.code?e.code:'') });
+        .catch(function(e){ saveLocal(); done(false,(e&&e.message)||'') });
     }else{
       saveLocal(); done(false,'local');
     }
