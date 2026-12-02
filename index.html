@@ -228,8 +228,8 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 </div>
 </div>
 <div class="btnRow">
-<button class="mini secondary" id="toggleCfg">Configurer / modifier la connexion</button>
-<button class="mini secondary" id="testConn">Tester la connexion</button>
+<button class="mini secondary" id="toggleCfg">⚙️ Connexion (dépannage)</button>
+<button class="mini secondary" id="testConn">✅ Vérifier que tout marche</button>
 </div>
 <div id="cfgBox" class="hidden">
 <label>Colle ici la configuration Firebase (celle qui commence par "const firebaseConfig" ou "{ apiKey: … }")</label>
@@ -244,7 +244,7 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 <div class="btnRow">
 <button class="mini secondary" id="copyLink">Copier le lien</button>
 <button class="mini secondary" id="shareWa">Partager sur WhatsApp</button>
-<button class="mini secondary" id="copyRules">Copier les règles Firestore</button>
+<button class="mini secondary" id="copyRules">🛠 Réparer l’accès (à coller dans Firebase)</button>
 </div>
 <div class="help">Ce lien contient la configuration : le joueur n’a rien à installer, il ouvre et remplit.</div>
 </div>
@@ -282,6 +282,14 @@ footer b{color:var(--orange);cursor:pointer;user-select:none;-webkit-user-select
 </div>
 </div>
 <button class="secondary" id="saveMatch">Enregistrer et publier le match</button>
+
+<h3 style="margin-top:18px">📥 Importer une réponse reçue par WhatsApp</h3>
+<div class="bo">
+<div class="help">Un joueur n’a pas réussi à envoyer ? Il t’envoie son message WhatsApp : copie-le, colle-le ici, clique Importer. Sa compo entre dans ta base avec les stats.</div>
+<textarea id="importBox" placeholder="Colle ici le message WhatsApp du joueur (même entier)…"></textarea>
+<button class="secondary" id="importBtn">Importer cette réponse</button>
+<div class="help" id="importMsg"></div>
+</div>
 
 <h3 style="margin-top:18px">Réponses des joueurs</h3>
 <div id="stats"></div>
@@ -574,13 +582,15 @@ function photoForName(name){
   }
   return '';
 }
-function shortFor(n){
+function pitchLabel(n){
   var parts=String(n).trim().split(/\s+/);
-  if(parts.length<2) return String(n);
-  var rest=parts.slice(1).join(' ');
-  if(rest.length<=16) return rest;
-  return parts[0]+' '+rest.split(' ').map(function(w){return w.charAt(0)+'.'}).join(' ');
+  var first=parts[0]||'';
+  if(parts.length<2) return first;
+  var same=rosterList().filter(function(x){return norm(x).split(' ')[0]===norm(first)});
+  if(same.length>1) return first+' '+parts[parts.length-1].charAt(0).toUpperCase()+'.';
+  return first;
 }
+function shortFor(n){ return pitchLabel(n) }
 function assignBench(input,name){
   if(!input||!name) return;
   input.dataset.full=name;
@@ -652,10 +662,10 @@ function updateBanner(){
     b.innerHTML='<b>Connecté ☁️</b> — tes réponses arrivent directement chez le coach.';
   }else if(cloudState==='rules'){
     b.className='banner off';
-    b.innerHTML='<b>Le cloud n’accepte pas encore les réponses.</b> Le coach doit publier les règles Firestore (espace entraîneur → « Copier les règles »).';
+    b.innerHTML='<b>Envoi par WhatsApp</b> — après validation, ton message s’ouvre déjà écrit : tu n’as plus qu’à l’envoyer au coach.';
   }else if(cloudState==='nodb'){
     b.className='banner off';
-    b.innerHTML='<b>Le cloud n’est pas encore activé.</b> Le coach doit créer la base Firestore (espace entraîneur ⚙️ → mise en route).';
+    b.innerHTML='<b>Envoi par WhatsApp</b> — après validation, ton message s’ouvre déjà écrit : tu n’as plus qu’à l’envoyer au coach.';
   }else if(cloudState==='bad'){
     b.className='banner off';
     b.innerHTML='<b>Connexion au cloud impossible.</b> Le coach doit vérifier la configuration Firebase (espace entraîneur ⚙️).';
@@ -763,6 +773,26 @@ function answerSummary(d){
   return t;
 }
 
+function packAnswer(d){
+  var arr=[1,d.prenom,d.nom,d.whatsapp,d.pied,d.formation,d.defense,d.attaque,
+    (d.players||[]).map(function(p){return p.pos+'='+p.name}),
+    (d.subs||[]).map(function(s){return s[0]+'='+s[1]}),
+    d.dispo,d.transport,d.transportDetails,d.postePrefere,d.objectifPerso,d.commentaire,d.motSecret,d.matchNom||'',d.createdAt];
+  return b64enc(JSON.stringify(arr));
+}
+function unpackAnswer(code){
+  var a=JSON.parse(b64dec(code));
+  if(!a||a[0]!==1) throw new Error('format');
+  return {
+    prenom:a[1],nom:a[2],whatsapp:a[3],pied:a[4],formation:a[5],defense:a[6],attaque:a[7],
+    players:(a[8]||[]).map(function(x){var i=x.indexOf('=');return {pos:x.slice(0,i),name:x.slice(i+1)}}),
+    subs:(a[9]||[]).map(function(x){var i=x.indexOf('=');return [x.slice(0,i),x.slice(i+1)]}),
+    dispo:a[10],transport:a[11],transportDetails:a[12],postePrefere:a[13],
+    objectifPerso:a[14],commentaire:a[15],motSecret:a[16],matchNom:a[17],createdAt:a[18],
+    photo:'',match:null,_imported:true
+  };
+}
+
 function submitAnswer(){
   var inputs=[].slice.call(team.querySelectorAll('input'));
   var prenom=$('prenom').value.trim(), nom=$('nom').value.trim(), wa=$('whatsapp').value.trim();
@@ -771,99 +801,86 @@ function submitAnswer(){
   if(inputs.some(function(i){return !i.value.trim()})){ alert('Remplis tous les postes du terrain (11 joueurs).'); return }
 
   var btn=$('submit'); btn.disabled=true; btn.textContent='Envoi en cours…';
-  $('msg').className='ok hidden'; $('msg').classList.add('hidden');
-  var finished=false;
-  var guard=setTimeout(function(){
-    if(finished) return;
-    finished=true;
-    btn.disabled=false; btn.textContent='Envoyer ma proposition';
-    var m=$('msg'); m.classList.remove('hidden'); m.className='err';
-    m.innerHTML='<b>Le réseau n’a pas répondu à temps.</b><br>Ta compo est gardée sur cet appareil. Réessaie dans un instant, ou envoie-la au coach par WhatsApp.';
-  },18000);
+  var m=$('msg'); m.classList.add('hidden'); m.className='ok hidden';
 
   var subs=[1,2,3].map(function(i){
     var el=$('subName'+i);
     return [$('subPos'+i).value,((el.dataset.full||el.value)||'').trim()];
-  }).filter(function(s){return s[1]});
-  var photoInput=$('photo').files[0];
-  var existingPhoto=$('photoPreview').src||'';
+  }).filter(function(x){return x[1]});
+
+  var data={
+    prenom:prenom, nom:nom, whatsapp:wa, photo:'',
+    pied:$('pied').value, formation:$('formation').value, defense:$('defense').value, attaque:$('attaque').value,
+    players:inputs.map(function(i){return {pos:i.dataset.pos,name:(i.dataset.full||i.value).trim()}}),
+    subs:subs, dispo:$('dispo').value, transport:$('transport').value,
+    transportDetails:$('transportDetails').value, postePrefere:$('postePrefere').value,
+    objectifPerso:$('objectifPerso').value, commentaire:$('commentaire').value.trim(), motSecret:$('motSecret').value.trim(),
+    match:MATCH||null, matchDate:(MATCH&&MATCH.date)||'', matchNom:(MATCH&&MATCH.nom)||'',
+    createdAt:new Date().toISOString()
+  };
+
+  var finished=false;
+  var done=function(ok,err){
+    if(finished) return;
+    finished=true; clearTimeout(guard);
+    btn.disabled=false; btn.textContent='Envoyer ma proposition';
+    m.classList.remove('hidden');
+    var code=packAnswer(data);
+    var txt=answerSummary(data)+'\n\n#AST11:'+code+'#';
+    var waHref='https://wa.me/'+coachWa()+'?text='+encodeURIComponent(txt);
+    var waBtn='<a class="mBtn" href="'+waHref+'" target="_blank" rel="noopener">\U0001F4F2 Envoyer ma compo au coach (WhatsApp)</a>';
+    if(ok){
+      m.className='ok';
+      m.innerHTML='<b>Envoyée \u2705</b><br>Ta compo est arrivée chez le coach.';
+    }else{
+      m.className='err';
+      m.innerHTML='<b>L’envoi direct n’a pas abouti</b> — ta compo est prête. Appuie sur le bouton : WhatsApp s’ouvre avec le message déjà écrit, tu n’as plus qu’à l’envoyer au coach, il l’importera en un clic.'+waBtn+(err==='lent'?'':'');
+    }
+    inputs.forEach(function(i){i.value='';delete i.dataset.full;refreshAvatar(i)});
+    [1,2,3].forEach(function(i){$('subName'+i).value='';delete $('subName'+i).dataset.full;$('subPos'+i).value='';refreshSubAvatar(i)});
+    $('commentaire').value=''; $('motSecret').value='';
+    $('photo').value=''; $('photoPreview').removeAttribute('src'); $('photoPreview').style.display='none';
+    window.scrollTo({top:0,behavior:'smooth'});
+  };
+  var guard=setTimeout(function(){ if(!finished) done(false,'lent') },15000);
+
+  var saveLocal=function(){
+    var list=ls('astPropositions',[]);
+    var idkey=norm(prenom+' '+nom)+'|'+computeMatchId(MATCH);
+    list=list.filter(function(x){return (norm((x.prenom||'')+' '+(x.nom||''))+'|'+computeMatchId(x.match))!==idkey});
+    data.id=Date.now(); list.push(data); lsSet('astPropositions',list);
+    var mine=data; mine._id=String(data.id);
+    ANSWERS=ANSWERS.filter(function(x){return x._id!==mine._id});
+    ANSWERS.unshift(mine);
+    renderCoach();
+  };
 
   var photoTimeout=new Promise(function(res){ setTimeout(function(){res('')},9000) });
-  Promise.race([compressImage(photoInput,480,0.62),photoTimeout]).then(function(ph){
-    if(!ph) ph=existingPhoto;
-    var data={
-      prenom:prenom, nom:nom, whatsmapp:undefined, whatsapp:wa, photo:ph,
-      pied:$('pied').value, formation:$('formation').value, defense:$('defense').value, attaque:$('attaque').value,
-      players:inputs.map(function(i){return {pos:i.dataset.pos,name:(i.dataset.full||i.value).trim()}}),
-      subs:subs, dispo:$('dispo').value, transport:$('transport').value,
-      transportDetails:$('transportDetails').value, postePrefere:$('postePrefere').value,
-      objectifPerso:$('objectifPerso').value, commentaire:$('commentaire').value.trim(), motSecret:$('motSecret').value.trim(),
-      match:MATCH||null, matchDate:(MATCH&&MATCH.date)||'', matchNom:(MATCH&&MATCH.nom)||'',
-      createdAt:new Date().toISOString()
-    };
-    delete data.whatsmapp;
+  Promise.race([compressImage($('photo').files[0],480,0.62),photoTimeout]).then(function(ph){
+    if(!ph && $('photoPreview').src) ph=$('photoPreview').src;
+    data.photo=ph||'';
 
-    // annuaire photos (partagé, sans données sensibles)
     var key=norm(prenom+' '+nom);
-    var dirEntry={prenom:prenom,nom:nom,photo:ph,updatedAt:new Date().toISOString()};
+    var dirEntry={prenom:prenom,nom:nom,photo:data.photo,updatedAt:new Date().toISOString()};
     var localPlayers=ls('astPlayers',{}); localPlayers[key]=dirEntry;
     var matched=matchRoster(prenom,nom);
     if(matched&&norm(matched)!==key){ localPlayers[norm(matched)]=dirEntry; DIRECTORY[norm(matched)]=dirEntry; }
     lsSet('astPlayers',localPlayers);
     DIRECTORY[key]=dirEntry;
 
-    var done=function(ok,err){
-      if(finished) return;
-      finished=true; clearTimeout(guard);
-      btn.disabled=false; btn.textContent='Envoyer ma proposition';
-      var m=$('msg'); m.classList.remove('hidden');
-      var waHref='https://wa.me/'+coachWa()+'?text='+encodeURIComponent(answerSummary(data));
-      var waBtn='<a class="mBtn" href="'+waHref+'" target="_blank" rel="noopener">📲 Envoyer ma compo au coach par WhatsApp</a>';
-      if(ok){
-        m.className='ok';
-        m.innerHTML='<b>Proposition envoyée ✅</b><br>'+(cloud?'Elle est arrivée chez le coach.':'Elle est enregistrée sur cet appareil.')+' Ton identité reste invisible pour les autres joueurs.'+(cloud?'':waBtn);
-      }else{
-        m.className='err';
-        m.innerHTML='<b>L’envoi direct n’a pas abouti.</b><br>Ta proposition est gardée sur cet appareil. Envoie-la au coach par WhatsApp pour être sûr qu’il la voie.'+waBtn+(err?'<br><small>'+esc(err)+'</small>':'');
-      }
-      inputs.forEach(function(i){i.value='';delete i.dataset.full;refreshAvatar(i)});
-      [1,2,3].forEach(function(i){$('subName'+i).value='';delete $('subName'+i).dataset.full;$('subPos'+i).value='';refreshSubAvatar(i)});
-      $('commentaire').value=''; $('motSecret').value='';
-      $('photo').value=''; $('photoPreview').removeAttribute('src'); $('photoPreview').style.display='none';
-      window.scrollTo({top:0,behavior:'smooth'});
-    };
-
-    var saveLocal=function(){
-      var list=ls('astPropositions',[]);
-      var idkey=norm(prenom+' '+nom)+'|'+computeMatchId(MATCH);
-      list=list.filter(function(x){return (norm((x.prenom||'')+' '+(x.nom||''))+'|'+computeMatchId(x.match))!==idkey});
-      data.id=Date.now(); list.push(data); lsSet('astPropositions',list);
-      var mine=data; mine._id=String(data.id);
-      ANSWERS=ANSWERS.filter(function(x){return x._id!==mine._id});
-      ANSWERS.unshift(mine);
-      renderCoach();
-    };
-
     if(cloud&&db){
-      var id=norm(prenom+' '+nom).replace(/[^a-z0-9]+/g,'-')+'_'+b64enc(computeMatchId(MATCH)).slice(0,14);
+      var id=key.replace(/[^a-z0-9]+/g,'-')+'_'+b64enc(computeMatchId(MATCH)).slice(0,14);
       var write=db.collection('answers').doc(id).set(data)
-        .then(function(){
-          return db.collection('players').doc(norm(prenom+' '+nom).replace(/[^a-z0-9]+/g,'-')).set(dirEntry);
-        })
+        .then(function(){ return db.collection('players').doc(key.replace(/[^a-z0-9]+/g,'-')).set(dirEntry) })
         .then(function(){
           var m2=matchRoster(prenom,nom);
-          if(m2&&norm(m2)!==norm(prenom+' '+nom)){
-            return db.collection('players').doc(norm(m2).replace(/[^a-z0-9]+/g,'-')).set(dirEntry).catch(function(){});
-          }
+          if(m2&&norm(m2)!==key) return db.collection('players').doc(norm(m2).replace(/[^a-z0-9]+/g,'-')).set(dirEntry).catch(function(){});
         });
-      Promise.race([write.then(function(){return 'ok'}), new Promise(function(res){ setTimeout(function(){res('slow')},14000) })])
-        .then(function(res){
-          saveLocal();
-          if(res==='ok'){ done(true) } else { done(false,'Délai dépassé') }
-        })
-        .catch(function(e){ console.error(e); saveLocal(); done(false,e&&e.code?e.code:'') });
+      Promise.race([write.then(function(){return 'ok'}), new Promise(function(res){ setTimeout(function(){res('slow')},12000) })])
+        .then(function(res){ saveLocal(); done(res==='ok',res==='ok'?'':'lent') })
+        .catch(function(e){ saveLocal(); done(false,e&&e.code?e.code:'') });
     }else{
-      saveLocal(); done(true);
+      saveLocal(); done(false,'local');
     }
   });
 }
@@ -1092,6 +1109,36 @@ $('coachLogin').addEventListener('click',function(){
     if(!$('matchRoster').value) $('matchRoster').value=((MATCH&&MATCH.roster&&MATCH.roster.length)?MATCH.roster:DEFAULT_ROSTER).join('\n');
     renderCloudStatus(); renderCoach();
   },function(){ btn.disabled=false; alert('Code entraîneur incorrect.') });
+});
+
+$('importBtn').addEventListener('click',function(){
+  var raw=$('importBox').value||'';
+  var out=$('importMsg');
+  var mt=raw.match(/#AST11:([A-Za-z0-9_\-]+)#/);
+  if(!mt){
+    out.className='help'; out.style.color='#ff8b8f';
+    out.textContent='Je ne trouve pas le code dans ce message. Copie le message WhatsApp entier, du début à la fin.';
+    return;
+  }
+  try{
+    var a=unpackAnswer(mt[1]);
+    var k=norm(a.prenom+' '+a.nom).replace(/[^a-z0-9]+/g,'-')+'_imp';
+    a._id=k;
+    ANSWERS=ANSWERS.filter(function(x){return x._id!==k});
+    ANSWERS.unshift(a);
+    var list=ls('astPropositions',[]);
+    var idk=norm(a.prenom+' '+a.nom)+'|'+computeMatchId(MATCH);
+    list=list.filter(function(x){return (norm((x.prenom||'')+' '+(x.nom||''))+'|'+computeMatchId(x.match))!==idk});
+    a.id=Date.now(); list.push(a); lsSet('astPropositions',list);
+    renderCoach();
+    out.style.color=''; out.className='ok';
+    out.textContent='Importé : '+a.prenom+' '+a.nom+' — '+(a.players||[]).length+' joueurs.';
+    $('importBox').value='';
+    if(cloud&&db){ db.collection('answers').doc(k).set(a).catch(function(){}); }
+  }catch(e){
+    out.className='help'; out.style.color='#ff8b8f';
+    out.textContent='Code illisible — vérifie que tu as copié le message en entier, sans le modifier.';
+  }
 });
 
 $('coachClose').addEventListener('click',function(){
